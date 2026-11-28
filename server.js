@@ -5,38 +5,28 @@ const app = express();
 app.use(express.json({ limit: "10kb" }));
 
 const PORT = process.env.PORT || 3000;
-const MODEL = "gemini-3.8-flash";
+const MODEL = "llama-3.3-70b-versatile";
 
-// Check API key at startup
-const apiKey = process.env.GEMINI_API_KEY?.trim();
-
-if (apiKey) {
-  console.log("SONA: Gemini API Key loaded successfully");
-} else {
-  console.error("SONA ERROR: GEMINI_API_KEY is missing!");
-}
-
-// Server health check
 app.get("/", (req, res) => {
-  res.status(200).send("SONA Gemini AI Server is running ❤️");
+  res.status(200).send("SONA Groq AI Server is running ❤️");
 });
 
-// API key status (does not reveal the key)
 app.get("/status", (req, res) => {
   res.json({
     server: "online",
-    apiKeyConfigured: Boolean(apiKey),
+    apiKeyConfigured: Boolean(process.env.GROQ_API_KEY),
+    provider: "Groq",
     model: MODEL
   });
 });
 
-// Gemini chat
 app.post("/chat", async (req, res) => {
   try {
+    const apiKey = process.env.GROQ_API_KEY?.trim();
+
     if (!apiKey) {
       return res.status(500).json({
-        error: "API_KEY_MISSING",
-        details: "GEMINI_API_KEY is not available on server."
+        error: "GROQ_API_KEY_MISSING"
       });
     }
 
@@ -48,31 +38,35 @@ app.post("/chat", async (req, res) => {
       });
     }
 
-    console.log("SONA: Chat request received");
+    console.log("SONA: Groq chat request received");
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+      "https://api.groq.com/openai/v1/chat/completions",
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
+          "Authorization": `Bearer ${apiKey}`
         },
         body: JSON.stringify({
-          systemInstruction: {
-            parts: [{
-              text:
+          model: MODEL,
+          messages: [
+            {
+              role: "system",
+              content:
                 "You are SONA, a friendly and caring female AI assistant. " +
                 "Always address the user as Boss. " +
                 "Speak naturally in Hindi, Bhojpuri, or English. " +
                 "Reply in the language used by the user. " +
                 "Be sweet, helpful, respectful and concise."
-            }]
-          },
-          contents: [{
-            role: "user",
-            parts: [{ text: message.trim() }]
-          }]
+            },
+            {
+              role: "user",
+              content: message.trim()
+            }
+          ],
+          temperature: 0.7,
+          max_tokens: 1024
         }),
         signal: AbortSignal.timeout(30000)
       }
@@ -82,45 +76,39 @@ app.post("/chat", async (req, res) => {
 
     if (!response.ok) {
       console.error(
-        "Gemini API Error:",
+        "Groq API Error:",
         response.status,
-        data?.error?.message || "Unknown error"
+        JSON.stringify(data)
       );
 
       return res.status(502).json({
-        error: "GEMINI_API_ERROR",
-        details: data?.error?.message || "Gemini request failed"
+        error: "GROQ_API_ERROR",
+        details: data.error?.message || "Groq request failed"
       });
     }
 
-    const reply = data?.candidates?.[0]?.content?.parts
-      ?.map(p => p.text || "")
-      .join("")
-      .trim();
+    const reply = data.choices?.[0]?.message?.content;
 
     if (!reply) {
       return res.status(502).json({
-        error: "EMPTY_GEMINI_RESPONSE"
+        error: "EMPTY_AI_RESPONSE"
       });
     }
-
-    console.log("SONA: Reply generated successfully");
 
     return res.json({ reply });
 
   } catch (error) {
-    console.error("SONA ERROR:", error.message);
+    console.error("SONA Server Error:", error.message);
 
-    return res.status(
-      error.name === "TimeoutError" ||
-      error.name === "AbortError" ? 504 : 500
-    ).json({
+    return res.status(500).json({
       error: "SERVER_ERROR",
-      details: error.message
+      details: error.name === "TimeoutError"
+        ? "AI request timed out"
+        : "Unable to process request"
     });
   }
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log("SONA Gemini server running on port " + PORT);
+  console.log(`SONA Groq server running on port ${PORT}`);
 });
