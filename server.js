@@ -2,67 +2,77 @@
 import express from "express";
 
 const app = express();
-
 app.use(express.json({ limit: "10kb" }));
+
+const PORT = process.env.PORT || 3000;
+const MODEL = "gemini-3.8-flash";
+
+// Check API key at startup
+const apiKey = process.env.GEMINI_API_KEY?.trim();
+
+if (apiKey) {
+  console.log("SONA: Gemini API Key loaded successfully");
+} else {
+  console.error("SONA ERROR: GEMINI_API_KEY is missing!");
+}
 
 // Server health check
 app.get("/", (req, res) => {
   res.status(200).send("SONA Gemini AI Server is running ❤️");
 });
 
-// Gemini AI chat
+// API key status (does not reveal the key)
+app.get("/status", (req, res) => {
+  res.json({
+    server: "online",
+    apiKeyConfigured: Boolean(apiKey),
+    model: MODEL
+  });
+});
+
+// Gemini chat
 app.post("/chat", async (req, res) => {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    // Check API key
-    if (!apiKey || !apiKey.trim()) {
-      console.error("ERROR: GEMINI_API_KEY is missing in Render Environment");
-
+    if (!apiKey) {
       return res.status(500).json({
-        error: "Gemini API Key missing",
-        details: "Please check GEMINI_API_KEY in Render Environment."
+        error: "API_KEY_MISSING",
+        details: "GEMINI_API_KEY is not available on server."
       });
     }
 
-    // Check user message
     const message = req.body?.message;
 
     if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
-        error: "Message is required"
+        error: "MESSAGE_REQUIRED"
       });
     }
 
-    console.log("SONA received a chat message");
+    console.log("SONA: Chat request received");
 
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey.trim()
+          "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [
-              {
-                text:
-                  "You are SONA, a friendly and caring female AI assistant. " +
-                  "Always address the user as Boss. " +
-                  "Speak naturally in Hindi, Bhojpuri, or English. " +
-                  "Reply in the language used by the user. " +
-                  "Be helpful, sweet, respectful, and concise."
-              }
-            ]
+            parts: [{
+              text:
+                "You are SONA, a friendly and caring female AI assistant. " +
+                "Always address the user as Boss. " +
+                "Speak naturally in Hindi, Bhojpuri, or English. " +
+                "Reply in the language used by the user. " +
+                "Be sweet, helpful, respectful and concise."
+            }]
           },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: message.trim() }]
-            }
-          ]
+          contents: [{
+            role: "user",
+            parts: [{ text: message.trim() }]
+          }]
         }),
         signal: AbortSignal.timeout(30000)
       }
@@ -70,67 +80,46 @@ app.post("/chat", async (req, res) => {
 
     const data = await response.json();
 
-    // Handle Gemini API errors
     if (!response.ok) {
-      const details =
-        data?.error?.message || "Unknown Gemini API error";
-
       console.error(
         "Gemini API Error:",
         response.status,
-        details
+        data?.error?.message || "Unknown error"
       );
 
       return res.status(502).json({
-        error: "Gemini API error",
-        details: details
+        error: "GEMINI_API_ERROR",
+        details: data?.error?.message || "Gemini request failed"
       });
     }
 
-    // Get AI reply
     const reply = data?.candidates?.[0]?.content?.parts
-      ?.map(part => part.text || "")
+      ?.map(p => p.text || "")
       .join("")
       .trim();
 
     if (!reply) {
-      console.error(
-        "Gemini returned no text:",
-        JSON.stringify(data)
-      );
-
       return res.status(502).json({
-        error: "Empty Gemini response",
-        details: "Gemini did not return a text reply."
+        error: "EMPTY_GEMINI_RESPONSE"
       });
     }
 
-    console.log("SONA reply generated successfully");
+    console.log("SONA: Reply generated successfully");
 
-    return res.status(200).json({
-      reply: reply
-    });
+    return res.json({ reply });
 
   } catch (error) {
-    console.error("SONA server error:", error.message);
+    console.error("SONA ERROR:", error.message);
 
-    if (error.name === "TimeoutError" ||
-        error.name === "AbortError") {
-      return res.status(504).json({
-        error: "Gemini request timed out",
-        details: "Please try again."
-      });
-    }
-
-    return res.status(500).json({
-      error: "SONA server error",
+    return res.status(
+      error.name === "TimeoutError" ||
+      error.name === "AbortError" ? 504 : 500
+    ).json({
+      error: "SERVER_ERROR",
       details: error.message
     });
   }
 });
-
-// Start server
-const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log("SONA Gemini server running on port " + PORT);
