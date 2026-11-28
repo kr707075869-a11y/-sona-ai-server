@@ -5,7 +5,7 @@ const app = express();
 app.use(express.json({ limit: "10kb" }));
 
 const PORT = process.env.PORT || 3000;
-const MODEL = "llama-3.3-70b-versatile";
+const MODEL = "openai/gpt-oss-20b";
 
 app.get("/", (req, res) => {
   res.status(200).send("SONA Groq AI Server is running ❤️");
