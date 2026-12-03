@@ -3,29 +3,21 @@ import express from "express";
 
 const app = express();
 
-app.use(express.json({ limit: "10kb" }));
+app.use(express.json({ limit: "20kb" }));
 
 const PORT = process.env.PORT || 3000;
 const MODEL = "openai/gpt-oss-20b";
-
 const SONEX_VOICE_ID = "lkwlapu6ab";
 
 const SONA_PROMPT = `
-You are SONA, a sweet, caring and playful female AI assistant.
-
-PERSONALITY:
-- Always address the user as Boss.
-- Speak like a warm, caring girlfriend-style AI.
-- Be cute, sweet, friendly and playful.
-- Never pretend to be a real human.
-- Never sound robotic.
-- Support Hindi, Bhojpuri and English.
-- Reply in the same language as Boss.
-- Keep replies natural and conversational.
-- Never invent information.
-
+You are SONA, a sweet, caring female AI assistant.
+Always address the user as Boss.
+Speak naturally, warmly and conversationally.
+Support Hindi, Bhojpuri and English.
+Reply in the same language as Boss.
+Never pretend to be a real human.
+Never invent information.
 Your name is SONA.
-The user's preferred name is Boss.
 `;
 
 app.get("/", (req, res) => {
@@ -42,7 +34,7 @@ app.get("/status", (req, res) => {
   });
 });
 
-// GROQ AI CHAT
+// GROQ CHAT
 app.post("/chat", async (req, res) => {
   try {
     const apiKey = process.env.GROQ_API_KEY?.trim();
@@ -97,36 +89,36 @@ app.post("/chat", async (req, res) => {
     const data = await response.json();
 
     if (!response.ok) {
-      console.error("Groq Error:", data);
+      console.error("Groq error:", data);
 
       return res.status(502).json({
         error: "GROQ_API_ERROR",
-        details: data.error?.message || "Groq request failed"
+        details: data.error?.message
       });
     }
 
     const reply = data.choices?.[0]?.message?.content;
 
-    if (!reply?.trim()) {
+    if (typeof reply !== "string" || !reply.trim()) {
       return res.status(502).json({
         error: "EMPTY_AI_RESPONSE"
       });
     }
 
-    res.json({
+    return res.json({
       reply: reply.trim()
     });
 
   } catch (error) {
-    console.error("Chat Error:", error.message);
+    console.error("Chat error:", error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       error: "CHAT_SERVER_ERROR"
     });
   }
 });
 
-// SONEX PRIYA TEXT TO SPEECH
+// SONEX PRIYA VOICE - MP3
 app.post("/speak", async (req, res) => {
   try {
     const apiKey = process.env.SONEX_API_KEY?.trim();
@@ -145,16 +137,16 @@ app.post("/speak", async (req, res) => {
       });
     }
 
-    if (text.length > 4000) {
+    if (text.length > 5000) {
       return res.status(413).json({
         error: "TEXT_TOO_LONG"
       });
     }
 
-    console.log("SONA: Sonex Priya voice request");
+    console.log("SONA: Generating complete Priya MP3 audio");
 
     const response = await fetch(
-      "https://api.sonexlabs.com/v1/speech/stream",
+      "https://api.sonexlabs.com/v1/speech",
       {
         method: "POST",
         headers: {
@@ -163,9 +155,12 @@ app.post("/speak", async (req, res) => {
         },
         body: JSON.stringify({
           text: text.trim(),
-          voice_id: SONEX_VOICE_ID
+          voice_id: SONEX_VOICE_ID,
+          output_format: "mp3",
+          sample_rate: 24000,
+          speed: 1.0
         }),
-        signal: AbortSignal.timeout(60000)
+        signal: AbortSignal.timeout(90000)
       }
     );
 
@@ -173,7 +168,7 @@ app.post("/speak", async (req, res) => {
       const errorText = await response.text();
 
       console.error(
-        "Sonex API Error:",
+        "Sonex error:",
         response.status,
         errorText
       );
@@ -195,32 +190,38 @@ app.post("/speak", async (req, res) => {
       });
     }
 
-    res.setHeader(
-      "Content-Type",
-      response.headers.get("content-type") || "audio/wav"
-    );
+    const fallback =
+      response.headers.get("x-voice-fallback") || "false";
 
-    res.setHeader(
-      "Content-Length",
-      audio.length
-    );
+    if (fallback === "true") {
+      console.error(
+        "WARNING: Sonex used fallback voice:",
+        response.headers.get("x-voice-fallback-reason")
+      );
+    }
 
+    console.log("Priya audio generated:", audio.length, "bytes");
+    console.log("Voice fallback:", fallback);
+
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Content-Length", audio.length);
+    res.setHeader("X-Voice-Fallback", fallback);
     res.setHeader(
       "Content-Disposition",
-      "inline; filename=sona-priya.wav"
+      "inline; filename=sona-priya.mp3"
     );
 
     return res.send(audio);
 
   } catch (error) {
-    console.error("Sonex Error:", error.message);
+    console.error("Sonex error:", error.message);
 
     return res.status(500).json({
       error: "SONEX_SERVER_ERROR",
       details:
         error.name === "TimeoutError"
           ? "Sonex request timed out"
-          : "Unable to generate voice"
+          : "Unable to generate audio"
     });
   }
 });
